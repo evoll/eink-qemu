@@ -39,6 +39,7 @@ typedef struct DWCSDMMCState {
     uint32_t clksrc;
     uint32_t clkdiv, clkena, ctype, clock;
     bool timing;
+    bool trace; /* verbose SDMMC command/response diagnostics */
     uint32_t read_latency_us, write_latency_us;
     uint32_t read_ramp_us, write_tail_us;
     QEMUTimer transfer_timer;
