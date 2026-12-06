@@ -47,6 +47,7 @@ struct Ssd1677State {
     QEMUTimer busy_timer;
     uint32_t busy_ms;
     bool portrait;      /* turn 90 degrees clockwise, as the X4 is held */
+    bool trace;         /* emit verbose controller diagnostics when enabled */
     bool refreshing;    /* BUSY belongs to a master activation */
     int64_t refresh_start_ns;
     uint64_t refreshes; /* completed activations, and their BUSY time, since start */
@@ -234,16 +235,15 @@ static bool ssd1677_lut_steps(const uint8_t *lut, size_t len, int8_t step[4])
 
 static void ssd1677_activate(Ssd1677State *s)
 {
-    /* Keep a compact protocol trace in QEMU logs. This is particularly
-     * useful for diagnosing firmware/controller mismatches where the panel
-     * receives a valid refresh but only a narrow strip of RAM was written. */
-    qemu_log_mask(LOG_GUEST_ERROR,
-                  "SSD1677 refresh: entry=%02x window X=%u..%u Y=%u..%u "
-                  "cursor=(%u,%u) BW writes=%" PRIu64 " oob=%" PRIu64 " "
-                  "RED writes=%" PRIu64 " oob=%" PRIu64 "\n",
-                  s->entry, s->xs, s->xe, s->ys, s->ye, s->xc, s->yc,
-                  s->ram_writes[PLANE_BW], s->ram_oob_writes[PLANE_BW],
-                  s->ram_writes[PLANE_RED], s->ram_oob_writes[PLANE_RED]);
+    if (s->trace) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "SSD1677 refresh: entry=%02x window X=%u..%u Y=%u..%u "
+                      "cursor=(%u,%u) BW writes=%" PRIu64 " oob=%" PRIu64 " "
+                      "RED writes=%" PRIu64 " oob=%" PRIu64 "\n",
+                      s->entry, s->xs, s->xe, s->ys, s->ye, s->xc, s->yc,
+                      s->ram_writes[PLANE_BW], s->ram_oob_writes[PLANE_BW],
+                      s->ram_writes[PLANE_RED], s->ram_oob_writes[PLANE_RED]);
+    }
     uint8_t bw_opt = s->ctrl1[0] & 0xf, red_opt = s->ctrl1[0] >> 4;
     /* Update-control bit4 loads the controller's monochrome OTP LUT. */
     if (s->ctrl2 & 0x10) {
@@ -587,6 +587,7 @@ static void ssd1677_realize(SSIPeripheral *d, Error **errp)
 static const Property ssd1677_properties[] = {
     DEFINE_PROP_UINT32("busy-ms", Ssd1677State, busy_ms, 300),
     DEFINE_PROP_BOOL("portrait", Ssd1677State, portrait, true),
+    DEFINE_PROP_BOOL("trace", Ssd1677State, trace, false),
 };
 
 static bool ssd1677_get_busy(Object *obj, Error **errp)
