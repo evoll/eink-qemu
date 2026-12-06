@@ -15,7 +15,7 @@ cp "$root/eink-qemu/boot/LICENSE.partitions" "$boot/partitions.LICENSE.txt"
 # CrossPoint's NVS entry, from its profile, sized for the bundled table's NVS
 # partition; firmware.ts writes it only into apps that carry its strings.
 rm -f "$boot/nvs-x3.bin" \
-  "$boot/nvs-x4pro-uc8179.bin" "$boot/nvs-x4pro-uc8279-68.bin" \
+  "$boot/nvs-x4pro-uc8179.bin" "$boot/nvs-x4pro-uc8279-68.bin" "$boot/nvs-x4pro-ssd1677.bin" \
   "$boot/nvs-x4classic-uc8179.bin" "$boot/nvs-x4classic-uc8279-68.bin" "$boot/nvs-x4classic-ssd1677.bin"
 python3 - "$root" "$boot" <<'PY'
 from pathlib import Path
@@ -46,7 +46,7 @@ def nvs_partition_size(partition_table):
 
 x4pro_table = mkflash.partition_table(mkflash.BOOT_DIR / 'partitions-x4pro.csv')
 x4pro_nvs_size = nvs_partition_size(x4pro_table)
-for panel, screen_type in [('uc8179', 1), ('uc8279-68', 2)]:
+for panel, screen_type in [('uc8179', 1), ('uc8279-68', 2), ('ssd1677', 3)]:
     (boot / f'nvs-x4pro-{panel}.bin').write_bytes(
         mknvs.image(x4pro_nvs_size, 'hw_calib', {'screenType': screen_type}))
 
