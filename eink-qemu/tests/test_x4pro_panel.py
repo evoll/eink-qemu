@@ -352,9 +352,9 @@ static void drop(Uc8179State *s) { free(s->ink); free(s->frames); free(s); }
 
 @unittest.skipUnless(QEMU.exists(), 'build qemu-system-xtensa first')
 class PanelSelection(unittest.TestCase):
-    def launch(self, machine, extra=()):
+    def launch(self, machine, extra=(), props=('type', 'frame-us', 'pon-ms')):
         commands = [{'execute': 'qmp_capabilities'}]
-        for prop in ('type', 'frame-us', 'pon-ms'):
+        for prop in props:
             commands.append({'execute': 'qom-get', 'arguments': {
                 'path': '/machine/peripheral/panel', 'property': prop}})
         commands.append({'execute': 'quit'})
@@ -366,8 +366,8 @@ class PanelSelection(unittest.TestCase):
             text=True, capture_output=True, timeout=15)
         return result
 
-    def properties(self, machine, extra=()):
-        result = self.launch(machine, extra)
+    def properties(self, machine, extra=(), props=('type', 'frame-us', 'pon-ms')):
+        result = self.launch(machine, extra, props)
         self.assertEqual(result.returncode, 0, result.stderr)
         replies = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertFalse([r for r in replies if 'error' in r], result.stdout)
@@ -382,6 +382,10 @@ class PanelSelection(unittest.TestCase):
         self.assertEqual(self.properties('x4pro,panel=uc8179'),
                          ['uc8179', 25000, 2])
 
+    def test_ssd1677_profile(self):
+        self.assertEqual(self.properties('x4pro,panel=ssd1677', props=('type',)),
+                         ['ssd1677'])
+
     def test_global_override_wins(self):
         self.assertEqual(self.properties('x4pro,panel=uc8279-68', (
             '-global', 'uc8179.frame-us=25000',
@@ -391,7 +395,7 @@ class PanelSelection(unittest.TestCase):
     def test_invalid_profile(self):
         result = self.launch('x4pro,panel=unknown')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('uc8179 or uc8279-68', result.stderr)
+        self.assertIn('ssd1677, uc8179 or uc8279-68', result.stderr)
 
 
 @unittest.skipUnless(QEMU.exists(), 'build qemu-system-xtensa first')

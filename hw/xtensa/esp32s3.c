@@ -1293,7 +1293,8 @@ static void x4pro_board_init(Esp32s3SocState *ss, DeviceState *spi2)
     Esp32s3MachineState *machine = ESP32S3_MACHINE(qdev_get_machine());
     DeviceState *gpio = DEVICE(&ss->gpio);
     SSIBus *bus = (SSIBus *)qdev_get_child_bus(spi2, "spi");
-    DeviceState *panel = qdev_new(machine->uc8279_68 ? "uc8279-68" : "uc8179");
+    DeviceState *panel = qdev_new(machine->ssd1677 ? "ssd1677" :
+                                  machine->uc8279_68 ? "uc8279-68" : "uc8179");
     qdev_set_id(panel, g_strdup("panel"), &error_fatal);
     ssi_realize_and_unref(panel, bus, &error_fatal);
 
@@ -1301,7 +1302,9 @@ static void x4pro_board_init(Esp32s3SocState *ss, DeviceState *spi2)
     qdev_connect_gpio_out_named(gpio, ESP32S3_GPIO_OUT, 18, qdev_get_gpio_in_named(panel, "dc", 0));
     qdev_connect_gpio_out_named(gpio, ESP32S3_GPIO_OUT, 14, qdev_get_gpio_in_named(panel, "rst", 0));
     qdev_connect_gpio_out_named(panel, "busy", 0, qdev_get_gpio_in_named(gpio, ESP32S3_GPIO_IN, 6));
-    qemu_set_irq(qdev_get_gpio_in_named(gpio, ESP32S3_GPIO_IN, 6), 1);
+    /* UC8179/UC8279 BUSY_N idles high; SSD1677 BUSY idles low. */
+    qemu_set_irq(qdev_get_gpio_in_named(gpio, ESP32S3_GPIO_IN, 6),
+                 machine->ssd1677 ? 0 : 1);
     qdev_connect_gpio_out_named(gpio, ESP32S3_GPIO_OUT, 12, qdev_get_gpio_in_named(panel, "sclk", 0));
     qdev_connect_gpio_out_named(gpio, ESP32S3_GPIO_OUT, 11, qdev_get_gpio_in_named(panel, "sda", 0));
     qdev_connect_gpio_out_named(panel, "sda-out", 0, qdev_get_gpio_in_named(gpio, ESP32S3_GPIO_IN, 11));
@@ -1381,17 +1384,20 @@ static char *x4pro_get_panel(Object *obj, Error **errp)
 {
     Esp32s3MachineState *s = ESP32S3_MACHINE(obj);
 
-    return g_strdup(s->uc8279_68 ? "uc8279-68" : "uc8179");
+    return g_strdup(s->ssd1677 ? "ssd1677" :
+                     s->uc8279_68 ? "uc8279-68" : "uc8179");
 }
 
 static void x4pro_set_panel(Object *obj, const char *value, Error **errp)
 {
     Esp32s3MachineState *s = ESP32S3_MACHINE(obj);
 
-    if (strcmp(value, "uc8179") && strcmp(value, "uc8279-68")) {
-        error_setg(errp, "X4 Pro panel must be uc8179 or uc8279-68");
+    if (strcmp(value, "ssd1677") && strcmp(value, "uc8179") &&
+        strcmp(value, "uc8279-68")) {
+        error_setg(errp, "X4 Pro panel must be ssd1677, uc8179 or uc8279-68");
         return;
     }
+    s->ssd1677 = !strcmp(value, "ssd1677");
     s->uc8279_68 = !strcmp(value, "uc8279-68");
 }
 
@@ -1452,7 +1458,9 @@ static void x4classic_machine_class_init(ObjectClass *oc, const void *data)
 
 static void x4pro_machine_instance_init(Object *obj)
 {
-    ESP32S3_MACHINE(obj)->uc8279_68 = true;
+    Esp32s3MachineState *s = ESP32S3_MACHINE(obj);
+    s->ssd1677 = false;
+    s->uc8279_68 = true;
 }
 
 static void x4pro_machine_class_init(ObjectClass *oc, const void *data)
@@ -1490,7 +1498,7 @@ static void x4pro_machine_class_init(ObjectClass *oc, const void *data)
     compat_props_add(mc->compat_props, x4pro_globals, ARRAY_SIZE(x4pro_globals));
     object_class_property_add_str(oc, "panel", x4pro_get_panel, x4pro_set_panel);
     object_class_property_set_description(oc, "panel",
-                                         "Panel: uc8279-68 (default) or uc8179");
+                                         "Panel: uc8279-68 (default), uc8179 or ssd1677");
 }
 
 /* BOOX Picco: SSD1677, SDMMC, and a shared I2C peripheral bus. */
