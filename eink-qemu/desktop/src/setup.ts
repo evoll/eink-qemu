@@ -130,13 +130,13 @@ export function paintSetup(next: Setup | null, nextIdle: boolean) {
     : !elf ? 'The Heap tab names heaps and allocation sites from it. A firmware.elf beside the firmware is picked up by itself.' : '';
   note.hidden = !note.textContent;
 
-  // The display panel, for the X4 Pro only.
+  // The display panel, for the X4 Pro and X4 Classic.
   const panel = $<HTMLDetailsElement>('setup-panel');
   panel.hidden = device !== 'x4pro' && device !== 'x4classic';
   if (next) {
     $('setup-panel-value').textContent = panels[next.settings.panel];
     for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-panel]')) {
-      b.hidden = b.dataset.panel === 'ssd1677' && device !== 'x4classic';
+      b.hidden = false;
       b.setAttribute('aria-checked', String(b.dataset.panel === next.settings.panel));
       b.disabled = !idle;
     }
