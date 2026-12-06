@@ -24,6 +24,6 @@ test('setup UI does not hide SSD1677 for X4 Pro', async () => {
 
 test('web resource preparation generates the X4 Pro SSD1677 screenType seed', async () => {
   const script = await readFile(new URL('../desktop/scripts/prepare-resources.sh', import.meta.url), 'utf8');
-  assert.match(script, /nvs-x4pro-ssd1677\\.bin/);
-  assert.match(script, /\\('ssd1677', 3\\)/);
+  assert.match(script, /nvs-x4pro-ssd1677\.bin/);
+  assert.match(script, /\('ssd1677', 3\)/);
 });
