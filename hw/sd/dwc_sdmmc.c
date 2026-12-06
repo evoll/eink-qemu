@@ -251,24 +251,26 @@ static bool dwc_sdmmc_handle_cmd(DWCSDMMCState *s)
     request.cmd = hw_cmd.cmd_index;
     request.arg = s->pending ? s->active_cmdarg : s->cmdarg;
 
-    /* X4 Classic stock-vs-CrossPoint SDMMC diagnosis. Keep this trace in
-     * LOG_GUEST_ERROR so it is available in native and WASM console logs. */
-    qemu_log_mask(LOG_GUEST_ERROR,
-                  "DWC_SDMMC: CMD%u arg=0x%08x raw=0x%08x "
-                  "inserted=%d ctype=0x%08x clkdiv=0x%08x "
-                  "clkena=0x%08x clock=0x%08x bytcnt=%u blksiz=%u\n",
-                  request.cmd, request.arg, s->cmd,
-                  sdbus_get_inserted(&s->sdbus), s->ctype, s->clkdiv,
-                  s->clkena, s->clock, s->bytcnt, s->blksiz);
+    if (s->trace) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "DWC_SDMMC: CMD%u arg=0x%08x raw=0x%08x "
+                      "inserted=%d ctype=0x%08x clkdiv=0x%08x "
+                      "clkena=0x%08x clock=0x%08x bytcnt=%u blksiz=%u\n",
+                      request.cmd, request.arg, s->cmd,
+                      sdbus_get_inserted(&s->sdbus), s->ctype, s->clkdiv,
+                      s->clkena, s->clock, s->bytcnt, s->blksiz);
+    }
     rlen = sdbus_do_command(&s->sdbus, &request, resp, sizeof(resp));
-    qemu_log_mask(LOG_GUEST_ERROR,
-                  "DWC_SDMMC: CMD%u response_len=%zu response="
-                  "%02x%02x%02x%02x%02x%02x%02x%02x "
-                  "pending=%d data_phase=%d\n",
-                  request.cmd, rlen,
-                  resp[0], resp[1], resp[2], resp[3],
-                  resp[4], resp[5], resp[6], resp[7],
-                  s->pending, s->data_phase);
+    if (s->trace) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "DWC_SDMMC: CMD%u response_len=%zu response="
+                      "%02x%02x%02x%02x%02x%02x%02x%02x "
+                      "pending=%d data_phase=%d\n",
+                      request.cmd, rlen,
+                      resp[0], resp[1], resp[2], resp[3],
+                      resp[4], resp[5], resp[6], resp[7],
+                      s->pending, s->data_phase);
+    }
     s->rintsts |= SDMMC_INTMASK_CMD_DONE;
     if (hw_cmd.response_expect) {
         if (rlen == 4 && !hw_cmd.response_long) {
@@ -752,6 +754,7 @@ static void dwc_sdmmc_reset(DeviceState *dev)
 
 static const Property dwc_sdmmc_properties[] = {
     DEFINE_PROP_BOOL("timing", DWCSDMMCState, timing, false),
+    DEFINE_PROP_BOOL("trace", DWCSDMMCState, trace, false),
     DEFINE_PROP_UINT32("read-latency-us", DWCSDMMCState, read_latency_us, 0),
     DEFINE_PROP_UINT32("write-latency-us", DWCSDMMCState, write_latency_us, 0),
     DEFINE_PROP_UINT32("read-ramp-us", DWCSDMMCState, read_ramp_us, 0),
