@@ -638,7 +638,20 @@ static void dwc_sdmmc_write(void *opaque, hwaddr offset,
         case A_SDMMC_BLKSIZ:
             s->blksiz = value;
             break;
+        case A_SDMMC_TMOUT:
+            s->tmout = value;
+            break;
+        case A_SDMMC_UHS_REG:
+            s->uhs = value;
+            break;
+        case A_SDMMC_CARDTHRCTL:
+            s->cardthrctl = value;
+            break;
+        case A_SDMMC_EMMC_DDR_REG:
+            s->emmc_ddr = value;
+            break;
         case A_SDMMC_BMOD:
+            s->bmod = value & ~1U;
             if (value & 1) {
                 timer_del(&s->transfer_timer);
                 s->pending = s->data_phase = s->waiting_dma = false;
@@ -670,6 +683,23 @@ static uint64_t dwc_sdmmc_read(void *opaque, hwaddr offset,
             return s->ctype;
         case A_SDMMC_CLOCK:
             return s->clock;
+        /* Register compatibility based on kycube/x4pro-emu patch 0016
+         * (46865e23403273c5f811c12a87c1935f7e092a42), GPL-2.0-or-later.
+         * Configuration readback does not implement new electrical timing. */
+        case A_SDMMC_CDETECT:
+            return sdbus_get_inserted(&s->sdbus) ? 0 : 3;
+        case A_SDMMC_WRTPRT:
+            return sdbus_get_readonly(&s->sdbus) ? 3 : 0;
+        case A_SDMMC_TMOUT:
+            return s->tmout;
+        case A_SDMMC_UHS_REG:
+            return s->uhs;
+        case A_SDMMC_BMOD:
+            return s->bmod;
+        case A_SDMMC_CARDTHRCTL:
+            return s->cardthrctl;
+        case A_SDMMC_EMMC_DDR_REG:
+            return s->emmc_ddr;
         case A_SDMMC_STATUS:
             return s->pending && s->data_phase ? BIT(9) | BIT(10) : 0;
         case A_SDMMC_INTMASK:
@@ -736,6 +766,8 @@ static void dwc_sdmmc_reset(DeviceState *dev)
     timer_del(&s->transfer_timer);
     s->pending = s->data_phase = s->waiting_dma = false;
     s->clkdiv = s->clksrc = s->clkena = s->ctype = s->clock = 0;
+    s->tmout = 0xffffff40;
+    s->uhs = s->bmod = s->cardthrctl = s->emmc_ddr = 0;
     s->cmd = 0;
     s->cmdarg = 0;
     s->intmask = 0;

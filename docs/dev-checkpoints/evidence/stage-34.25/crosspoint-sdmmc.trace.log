@@ -1,0 +1,77 @@
+Adding SPI flash device
+M25P80: Read id (command 0x90/0xAB) is not supported by device
+M25P80: Unknown cmd 5a
+M25P80: Unknown cmd 7a
+DWC_SDMMC: CMD52 arg=0x80000c08 raw=0xa0012174 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD52 response_len=0 response=0000000000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD0 arg=0x00000000 raw=0xa0018000 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD0 response_len=0 response=0000000000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD8 arg=0x000001aa raw=0xa0012148 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD8 response_len=4 response=000001aa00000000 pending=1 data_phase=0
+DWC_SDMMC: CMD5 arg=0x00000000 raw=0xa0012045 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD5 response_len=0 response=0000000000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD55 arg=0x00000000 raw=0xa0012177 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00000002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD55 response_len=4 response=0040012000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD41 arg=0x40ff8000 raw=0xa0012069 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00000002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD41 response_len=4 response=c0ffff0000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD2 arg=0x00000000 raw=0xa00121c2 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD2 response_len=16 response=aa585951454d5521 pending=1 data_phase=0
+DWC_SDMMC: CMD3 arg=0x00000000 raw=0xa0012143 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD3 response_len=4 response=1562050000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD9 arg=0x15620000 raw=0xa00121c9 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD9 response_len=16 response=400e00325b590000 pending=1 data_phase=0
+DWC_SDMMC: CMD7 arg=0x15620000 raw=0xa0012147 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD7 response_len=4 response=0000070000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD55 arg=0x15620000 raw=0xa0012177 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD55 response_len=4 response=0000092000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD51 arg=0x00000000 raw=0xa0012373 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=8 blksiz=8
+DWC_SDMMC: CMD51 response_len=4 response=0000092000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD13 arg=0x15620000 raw=0xa001214d inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=8
+DWC_SDMMC: CMD13 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD6 arg=0x00fffff0 raw=0xa0012346 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=64 blksiz=64
+DWC_SDMMC: CMD6 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD6 arg=0x80fffff1 raw=0xa0012346 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=64 blksiz=64
+DWC_SDMMC: CMD6 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD7 arg=0x00000000 raw=0xa0012007 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=64
+DWC_SDMMC: CMD7 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD9 arg=0x15620000 raw=0xa00121c9 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=64
+DWC_SDMMC: CMD9 response_len=16 response=400e00325b590000 pending=1 data_phase=0
+DWC_SDMMC: CMD7 arg=0x15620000 raw=0xa0012147 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=64
+DWC_SDMMC: CMD7 response_len=4 response=0000070000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD55 arg=0x15620000 raw=0xa0012177 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=64
+DWC_SDMMC: CMD55 response_len=4 response=0000092000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD6 arg=0x00000000 raw=0xa0012146 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=64
+DWC_SDMMC: CMD6 response_len=4 response=0000092000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD55 arg=0x15620000 raw=0xa0012177 inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=0 blksiz=64
+DWC_SDMMC: CMD55 response_len=4 response=0000092000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD13 arg=0x00000000 raw=0xa001234d inserted=1 ctype=0x00000000 clkdiv=0x00001400 clkena=0x00020002 clock=0x00932801 bytcnt=64 blksiz=64
+DWC_SDMMC: CMD13 response_len=4 response=0000092000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD55 arg=0x15620000 raw=0xa0012177 inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=0 blksiz=64
+DWC_SDMMC: CMD55 response_len=4 response=0000092000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD51 arg=0x00000000 raw=0xa0012373 inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=8 blksiz=8
+DWC_SDMMC: CMD51 response_len=4 response=0000092000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD17 arg=0x00000000 raw=0xa0012351 inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=512 blksiz=512
+DWC_SDMMC: CMD17 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD13 arg=0x15620000 raw=0xa001214d inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD13 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD17 arg=0x00000000 raw=0xa0012351 inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=512 blksiz=512
+DWC_SDMMC: CMD17 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD13 arg=0x15620000 raw=0xa001214d inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD13 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD17 arg=0x00000800 raw=0xa0012351 inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=512 blksiz=512
+DWC_SDMMC: CMD17 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD13 arg=0x15620000 raw=0xa001214d inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD13 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD17 arg=0x00000000 raw=0xa0012351 inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=512 blksiz=512
+DWC_SDMMC: CMD17 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD13 arg=0x15620000 raw=0xa001214d inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD13 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD17 arg=0x00000800 raw=0xa0012351 inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=512 blksiz=512
+DWC_SDMMC: CMD17 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD13 arg=0x15620000 raw=0xa001214d inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD13 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD17 arg=0x00000c22 raw=0xa0012351 inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=512 blksiz=512
+DWC_SDMMC: CMD17 response_len=4 response=0000090000000000 pending=1 data_phase=0
+DWC_SDMMC: CMD13 arg=0x15620000 raw=0xa001214d inserted=1 ctype=0x00000000 clkdiv=0x00000000 clkena=0x00020002 clock=0x00866201 bytcnt=0 blksiz=512
+DWC_SDMMC: CMD13 response_len=4 response=0000090000000000 pending=1 data_phase=0
+qemu-system-xtensa: terminating on signal 2 from pid 7 (timeout)
