@@ -66,17 +66,9 @@ function homeKey(down) {
     homeHeld = down;
     command(`qom-set /machine/gt911 home ${down}`);
 }
-for (const type of ['keydown', 'keyup']) document.addEventListener(type, event => {
-    if (machineType !== 'x4pro' || event.code !== 'Home' ||
-        event.ctrlKey || event.metaKey || event.altKey) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    homeKey(type === 'keydown');
-}, {capture: true});
-window.addEventListener('blur', () => homeKey(false));
-// Device controls are QOM properties. Sending synthetic DOM keyboard events
-// through SDL can race real keyboard events and replay a press after release.
-const deviceKeys = new Set();
+// Track physical codes, not only their shared guest destination: Escape and
+// Backspace can both be held, and the last release must lift Back.
+const deviceKeys = new Map();
 function deviceKeyTarget(machine, code) {
     const keys = {Backspace: 'back', Escape: 'back', Enter: 'confirm',
         ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', KeyP: 'power'};
@@ -93,28 +85,34 @@ function deviceKeyTarget(machine, code) {
 function setDeviceKey(code, down) {
     const target = deviceKeyTarget(machineType, code);
     if (!target || !window.Module?.FS) return;
-    if (target[1] === 'home') { homeKey(down); return; }
+    if (deviceKeys.has(code) === down) return;
     const id = target.join('/');
-    if (deviceKeys.has(id) === down) return;
-    if (down) deviceKeys.add(id); else deviceKeys.delete(id);
-    command(`qom-set ${target[0]} ${target[1]} ${down}`);
+    const wasDown = [...deviceKeys.values()].includes(id);
+    if (down) deviceKeys.set(code, id); else deviceKeys.delete(code);
+    const isDown = [...deviceKeys.values()].includes(id);
+    if (wasDown === isDown) return;
+    if (target[1] === 'home') { homeKey(isDown); return; }
+    command(`qom-set ${target[0]} ${target[1]} ${isDown}`);
 }
 function releaseDeviceKeys() {
-    for (const id of deviceKeys) {
+    for (const id of new Set(deviceKeys.values())) {
         const split = id.lastIndexOf('/');
-        command(`qom-set ${id.slice(0, split)} ${id.slice(split + 1)} false`);
+        if (id.slice(split + 1) !== 'home') {
+            command(`qom-set ${id.slice(0, split)} ${id.slice(split + 1)} false`);
+        }
     }
     deviceKeys.clear();
     homeKey(false);
 }
-// The canvas may receive physical keyboard events directly. Handle these
-// through the same path as the page controls and prevent SDL from duplicating
-// them. Leave browser shortcuts and unmapped keys alone.
+// A modifier pressed after a guest keydown must not suppress the release.
+// Leave browser shortcuts alone unless we actually own the pressed key.
 for (const type of ['keydown', 'keyup']) document.addEventListener(type, event => {
-    if (event.ctrlKey || event.metaKey || event.altKey || !deviceKeyTarget(machineType, event.code)) return;
+    const ownedRelease = type === 'keyup' && deviceKeys.has(event.code);
+    if (!deviceKeyTarget(machineType, event.code) ||
+        (!ownedRelease && (event.ctrlKey || event.metaKey || event.altKey))) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!event.repeat) setDeviceKey(event.code, type === 'keydown');
+    if (type === 'keyup' || !event.repeat) setDeviceKey(event.code, type === 'keydown');
 }, {capture: true});
 window.addEventListener('blur', releaseDeviceKeys);
 // Keep these overrides in sync with eink-qemu/turbo-args.sh.

@@ -125,6 +125,28 @@ for (const secure of [false, true]) {
         assert.equal(createHash('sha256').update(response.body).digest('hex'), createHash('sha256').update(expected).digest('hex'));
     });
 }
+test('raw HTTP client half-close still receives complete response', {timeout: 20000}, async () => {
+    const payload = Buffer.from('HTTP response after the guest sends FIN');
+    const network = await createBrowserNetwork({assets, log() {},
+        fetchResource: async url => String(url).endsWith('index.json') ?
+            new Response('{}', {status: 404}) : new Response(payload, {headers: {'content-length': String(payload.length)}})});
+    const guest = new Guest(network, 80);
+    try {
+        await new Promise(resolve => guest.once('connect', resolve));
+        const response = new Promise((resolve, reject) => {
+            const chunks = [];
+            guest.on('data', chunk => chunks.push(chunk));
+            guest.on('end', () => resolve(Buffer.concat(chunks).toString()));
+            guest.on('error', reject);
+        });
+        guest.write(Buffer.from('GET /file HTTP/1.1\r\nHost: example.org\r\n\r\n'));
+        guest.packet(0x11); guest.seq++;
+        const wire = await response;
+        assert.match(wire, /^HTTP\/1\.1 200/);
+        assert.ok(wire.endsWith(payload.toString()));
+    } finally { guest.destroy(); network.close(); }
+});
+
 test('TLS 1.2 firmware compatibility', {timeout: 20000}, async () => {
     const response = await requestFont(true, base + 'fonts.json', {maxVersion: 'TLSv1.2'});
     assert.equal(response.status, 200);
@@ -741,7 +763,7 @@ test('TLS relay reads SNI across records and TCP fragments', () => {
 
 test('configured TLS relay forwards encrypted bytes without terminating TLS', async () => {
     const original = globalThis.WebSocket;
-    let callbacks, socket, written = [], ended = false;
+    let callbacks, socket, written = [], ended = false, aborted = [];
     class FakeSocket {
         constructor(url) { this.url = url; this.readyState = 0; this.sent = []; socket = this; }
         send(data) { this.sent.push(typeof data === 'string' ? data : Uint8Array.from(data)); }
@@ -756,9 +778,9 @@ test('configured TLS relay forwards encrypted bytes without terminating TLS', as
             stackFactory: async cb => {
                 callbacks = cb;
                 return {_malloc: () => 1, _net_init(mode) { assert.equal(mode, 1); return 0; },
-                    _net_tick() {}, _free() {}, _net_abort() {}, HEAPU8: new Uint8Array(8192),
+                    _net_tick() {}, _free() {}, _net_abort(id) { aborted.push(id); callbacks.onClose(id); }, HEAPU8: new Uint8Array(8192),
                     _net_write(id, ptr, len) { written.push(this.HEAPU8.slice(ptr, ptr + len)); return len; },
-                    _net_end() { ended = true; }};
+                    _net_end(id) { ended = true; callbacks.onClose(id); }};
             }
         });
         const host = Buffer.from('example.org'), u16 = n => Buffer.from([n >> 8, n & 255]);
@@ -781,8 +803,24 @@ test('configured TLS relay forwards encrypted bytes without terminating TLS', as
         await new Promise(resolve => setImmediate(resolve));
         assert.deepEqual(Buffer.concat(written), Buffer.from([22, 3, 3, 0, 1, 42]));
         assert.equal(socket.sent.at(-1), '{"ack":1}');
-        socket.onclose();
+        socket.onclose({wasClean: true, code: 1000});
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(ended, true);
+        ended = false;
+        callbacks.onOpen(2, 2);
+        callbacks.onData(2, wire);
+        socket.readyState = 1; socket.onopen();
+        socket.onclose({wasClean: true, code: 1008});
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(aborted, [2], 'rejected relay must reset TCP, not report EOF');
+        assert.equal(ended, false);
+        callbacks.onOpen(3, 2);
+        callbacks.onData(3, wire);
+        socket.readyState = 1; socket.onopen();
+        socket.onmessage({data: '{"ready":true,"flow":1}'});
+        socket.onclose({wasClean: false, code: 1006});
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(aborted, [2, 3], 'interrupted relay must reset TCP');
+        assert.equal(ended, false);
     } finally { network?.close(); globalThis.WebSocket = original; }
 });

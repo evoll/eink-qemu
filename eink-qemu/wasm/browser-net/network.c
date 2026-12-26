@@ -158,6 +158,14 @@ static err_t receive(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
     Connection *c = arg;
     (void)err;
     if (!p) {
+        /* FIN closes only the peer's sending half. For raw TCP (HTTP or
+         * relayed TLS), queued/async response bytes may still be in flight.
+         * Keep the connection until the local end or the idle timeout.
+         * Locally terminated TLS retains its existing close semantics. */
+        if (!c->tls) {
+            c->touched = sys_now();
+            return ERR_OK;
+        }
         net_abort(c->id);
         return ERR_ABRT;
     }

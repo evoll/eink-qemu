@@ -394,7 +394,10 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
         const session = sessions.get(id);
         if (!session) return;
         sessions.delete(id);
-        session.socket?.close();
+        if (session.socket) {
+            session.socket.onopen = session.socket.onmessage = session.socket.onerror = session.socket.onclose = null;
+            session.socket.close();
+        }
         session.abort.abort();
         session.wake?.();
     }
@@ -481,8 +484,10 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
         }
     }
     function failRelay(id, session, message) {
+        if (sessions.get(id) !== session || session.relayFailed) return;
+        session.relayFailed = true;
         log('Browser Wi-Fi TLS relay: ' + message);
-        queueMicrotask(() => { if (sessions.has(id)) stack._net_abort(id); });
+        queueMicrotask(() => { if (sessions.get(id) === session) stack._net_abort(id); });
     }
     function relayData(id, session, data) {
         try {
@@ -540,8 +545,14 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
                     .catch(error => failRelay(id, session, error.message));
             };
             socket.onerror = () => failRelay(id, session, 'WebSocket connection failed');
-            socket.onclose = () => {
-                incoming.then(() => { if (sessions.has(id)) stack._net_end(id); });
+            socket.onclose = event => {
+                if (!session.relayReady || !event.wasClean || event.code !== 1000) {
+                    failRelay(id, session, 'relay closed before a successful end of stream (code ' + event.code + ')');
+                    return;
+                }
+                incoming.then(() => {
+                    if (sessions.get(id) === session && !session.relayFailed) stack._net_end(id);
+                });
             };
         } catch (error) { failRelay(id, session, error.message); }
     }

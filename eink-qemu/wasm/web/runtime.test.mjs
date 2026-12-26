@@ -307,3 +307,26 @@ test('stock preflight releases only the synthetic hold after a complete decision
     context.output(decision);
     assert.equal(run('monitorInput.length'), 0);
 });
+
+test('Back aliases and modifier changes cannot release or stick a guest key', () => {
+    const listeners = {};
+    const fs = {lookupPath: () => ({node: {notifyListeners() {}}})};
+    const module = {FS: fs};
+    const context = vm.createContext({window: {Module: module, addEventListener() {}}, Module: module,
+        TextDecoder, TextEncoder, document: {querySelector: () => ({}),
+        addEventListener(type, fn) { (listeners[type] ??= []).push(fn); }},
+        parent: {postMessage() {}}, location: {origin: 'http://localhost'}});
+    vm.runInContext(readFileSync(new URL('./runtime.js', import.meta.url), 'utf8'), context);
+    const run = text => vm.runInContext(text, context);
+    run("machineType = 'x4classic'; setDeviceKey('Escape', true); setDeviceKey('Backspace', true); setDeviceKey('Escape', false);");
+    const result = () => run("monitorInput.map(x => String.fromCharCode(x)).join('')");
+    assert.equal(result(), 'qom-set /machine/x4classic-keys back true\n');
+    run("setDeviceKey('Backspace', false);");
+    assert.equal(result(), 'qom-set /machine/x4classic-keys back true\nqom-set /machine/x4classic-keys back false\n');
+    function event(type, code, ctrlKey) {
+        for (const fn of listeners[type]) fn({code, ctrlKey, preventDefault() {}, stopImmediatePropagation() {}});
+    }
+    event('keydown', 'Enter', false);
+    event('keyup', 'Enter', true);
+    assert.ok(result().endsWith('qom-set /machine/x4classic-keys confirm true\nqom-set /machine/x4classic-keys confirm false\n'));
+});
