@@ -7,7 +7,7 @@ import tls from 'node:tls';
 import http from 'node:http';
 import https from 'node:https';
 import {createHash} from 'node:crypto';
-const {createBrowserNetwork, replyDatagram, parseRequest, resolveCorsRedirect, browserFetchTarget, browserRequestHeaders, stockXotaName, readStockXota, stockBridgeTarget, clientHelloServerName} = await import(
+const {createBrowserNetwork, replyDatagram, parseRequest, resolveCorsRedirect, browserFetchTarget, browserRequestHeaders, stockXotaName, readStockXota, stockBridgeTarget, clientHelloServerName, localDownloadResponse} = await import(
     new URL('../../build-wasm-deps/browser-net/build/browser-network.mjs', import.meta.url));
 const {loadBrowserAssetIndex} = await import(
     new URL('../../build-wasm-deps/browser-net/build/browser-network.mjs', import.meta.url));
@@ -171,11 +171,22 @@ test('DHCP offer/ACK and browser clock NTP', () => {
     const offer = replyDatagram(0, q);
     assert.deepEqual([...offer.slice(16, 20)], [...ip]);
     assert.equal(offer[242], 2);
+    const options = new Map();
+    for (let i = 240; offer[i] !== 255;) {
+        const tag = offer[i++], length = offer[i++];
+        options.set(tag, [...offer.subarray(i, i + length)]);
+        i += length;
+    }
+    assert.deepEqual(options.get(42), [...gateway], 'local NTP server advertised by DHCP');
     q[242] = 3; assert.equal(replyDatagram(0, q)[242], 5);
     const ntp = Buffer.alloc(48); ntp[0] = 0x23; ntp.fill(42, 40);
     const reply = replyDatagram(2, ntp, 1700000000000);
     assert.deepEqual([...reply.slice(24, 32)], [...ntp.slice(40)]);
     assert.equal(new DataView(reply.buffer).getUint32(40), 3908988800);
+    ntp[0] = 0x1b; // v3 client
+    assert.equal(replyDatagram(2, ntp, 1700000000000)[0], 0x1c);
+    ntp[0] = 0x2b; // unknown v5
+    assert.equal(replyDatagram(2, ntp), null);
 });
 test('optional asset catalog cannot block boot', async () => {
     let signal;
@@ -309,6 +320,75 @@ test('a binary download exposes its decoded size for OTA', {timeout: 20000}, asy
     assert.equal(response.headers['transfer-encoding'], undefined);
     assert.deepEqual(response.body, body);
 });
+test('a binary OTA response without Content-Length is measured before guest headers', {timeout: 20000}, async () => {
+    const body = Buffer.alloc(512 * 1024, 0x6a);
+    const fetchResource = async (url, options) => {
+        if (new URL(url).protocol === 'file:') return localFetch(url, options);
+        return new Response(body, {headers: {'content-type': 'application/octet-stream'}});
+    };
+    const response = await requestFont(true, '/latest.bin', {}, fetchResource, undefined,
+        'updates.example');
+    assert.equal(response.status, 200);
+    assert.equal(Number(response.headers['content-length']), body.length);
+    assert.equal(response.headers['transfer-encoding'], undefined);
+    assert.deepEqual(response.body, body);
+});
+
+test('browser fetch bridge measures unknown binary length with injected stack', {timeout: 10000}, async () => {
+    const body = Uint8Array.from({length: 4097}, (_, i) => i & 255);
+    let callbacks, finish, parts = [];
+    const network = await createBrowserNetwork({
+        log() {},
+        fetchResource: async url => String(url).endsWith('index.json') ?
+            new Response('', {status: 404}) :
+            new Response(body, {headers: {'content-type': 'application/octet-stream'}}),
+        stackFactory: async cb => {
+            callbacks = cb;
+            return {_malloc: () => 1, _net_init: () => 0, _net_tick() {}, _free() {}, _net_abort() {},
+                HEAPU8: new Uint8Array(8192),
+                _net_write(id, ptr, len) { parts.push(Buffer.from(this.HEAPU8.slice(ptr, ptr + len))); return len; },
+                _net_end() { finish(); }};
+        }
+    });
+    try {
+        const done = new Promise(resolve => { finish = resolve; });
+        callbacks.onOpen(1, true);
+        callbacks.onData(1, new TextEncoder().encode('GET /latest.bin HTTP/1.1\r\nHost: updates.example\r\n\r\n'));
+        await done;
+        const response = Buffer.concat(parts);
+        const boundary = response.indexOf('\r\n\r\n');
+        assert.match(response.subarray(0, boundary).toString(), /Content-Length: 4097/i);
+        assert.doesNotMatch(response.subarray(0, boundary).toString(), /Transfer-Encoding/i);
+        assert.deepEqual(response.subarray(boundary + 4), Buffer.from(body));
+    } finally { network.close(); }
+});
+
+test('verified local download supports bounded and suffix ranges and invalid offsets', async () => {
+    const body = Uint8Array.from([0, 1, 2, 3, 4, 5]);
+    for (const [range, status, contentRange, expected] of [
+        ['bytes=2-4', 206, 'bytes 2-4/6', [2,3,4]],
+        ['bytes=4-', 206, 'bytes 4-5/6', [4,5]],
+        ['bytes=-2', 206, 'bytes 4-5/6', [4,5]],
+        ['bytes=6-', 416, 'bytes */6', []],
+        ['bytes=5-3', 416, 'bytes */6', []],
+        ['bytes=-0', 416, 'bytes */6', []],
+        ['bytes=1-2,4-5', 200, null, [...body]],
+    ]) {
+        const response = localDownloadResponse(body, {method: 'GET', headers: new Headers({range})},
+            {'content-encoding': 'gzip', 'etag': '"upstream"', 'content-length': '100'});
+        assert.equal(response.status, status);
+        assert.equal(response.headers.get('content-range'), contentRange);
+        assert.equal(response.headers.get('content-length'), String(expected.length));
+        assert.equal(response.headers.get('content-encoding'), null);
+        assert.equal(response.headers.get('etag'), null);
+        assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], expected);
+    }
+    const conditional = localDownloadResponse(body, {method: 'GET',
+        headers: new Headers({range: 'bytes=2-', 'if-range': '"unknown"'})});
+    assert.equal(conditional.status, 200);
+    assert.deepEqual([...new Uint8Array(await conditional.arrayBuffer())], [...body]);
+});
+
 test('a CORS-blocked arbitrary host fails visibly after direct retries', {timeout: 20000}, async () => {
     let attempts = 0;
     const fetchResource = async (url, options) => {
@@ -523,12 +603,13 @@ test('user-selected XOTA is returned on the next guest retry', {timeout: 10000},
                 _net_end() { finish(); }};
         }
     });
-    async function request(id) {
+    async function request(id, range = '') {
         parts = [];
         const done = new Promise(resolve => { finish = resolve; });
         callbacks.onOpen(id, true);
         callbacks.onData(id, new TextEncoder().encode(
-            'GET /firmware/encrypted/model/update.xota HTTP/1.1\r\nHost: overseas-cdn-file.xteink.com\r\n\r\n'));
+            'GET /firmware/encrypted/model/update.xota HTTP/1.1\r\nHost: overseas-cdn-file.xteink.com\r\n' +
+            (range ? 'Range: ' + range + '\r\n' : '') + '\r\n'));
         await done;
         return Buffer.concat(parts);
     }
@@ -543,6 +624,10 @@ test('user-selected XOTA is returned on the next guest retry', {timeout: 10000},
         assert.match(response.toString(), /HTTP\/1.1 200/);
         assert.match(response.toString(), /Content-Length: 32/i);
         assert.deepEqual(response.subarray(-32), Buffer.from(image));
+        const resumed = await request(3, 'bytes=20-');
+        assert.match(resumed.toString(), /HTTP\/1.1 206/);
+        assert.match(resumed.toString(), /Content-Range: bytes 20-31\/32/i);
+        assert.deepEqual(resumed.subarray(-12), Buffer.from(image.subarray(20)));
         assert.equal(attempts, 3);
     } finally { network.close(); }
 });

@@ -107,6 +107,12 @@ static int bm8563_event(I2CSlave *i2c, enum i2c_event event)
         s->ptr_next = true;
         /* fall through */
     case I2C_START_RECV:
+        /* A repeated START may follow time-register writes before STOP.
+         * Commit those bytes before refreshing the read snapshot. */
+        if (s->time_written) {
+            s->time_written = false;
+            bm8563_commit_time(s);
+        }
         bm8563_latch_time(s);
         break;
     case I2C_FINISH:

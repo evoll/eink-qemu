@@ -9,6 +9,7 @@
  */
 
 #include "qemu/osdep.h"
+#include <zlib.h>
 #include "qemu/wasm-boot-diagnostics.h"
 #include "qemu/log.h"
 #include "qemu/error-report.h"
@@ -1376,6 +1377,27 @@ static void x4pro_add_bm8563(I2CBus *bus, int32_t utc_offset_minutes)
     i2c_slave_realize_and_unref(rtc, bus, &error_fatal);
 }
 
+/* ESP-IDF NVS uses CRC32 seeded with UINT32_MAX and a 16-byte key.
+ * Never infer a timezone from a torn page or an uncommitted/corrupt record. */
+static bool x4pro_nvs_page_valid(const uint8_t *page)
+{
+    uint32_t state = ldl_le_p(page);
+
+    return (state == 0xfffffffe || state == 0xfffffffc) &&
+           page[8] == 0xfe &&
+           (uint32_t)crc32(UINT32_MAX, page + 4, 24) ==
+           (uint32_t)ldl_le_p(page + 28);
+}
+
+static bool x4pro_nvs_entry_valid(const uint8_t *entry)
+{
+    uint32_t crc = crc32(UINT32_MAX, entry, 4);
+
+    return entry[2] == 1 &&
+           (uint32_t)crc32(crc, entry + 8, 24) ==
+           (uint32_t)ldl_le_p(entry + 4);
+}
+
 /* XTOS Licorice stores the RTC as local time, unlike stock 7.x and
  * CrossPoint, which keep the BM8563 in UTC. Read the small NVS partition from
  * the flash image and use fw/tz_min (+60 minutes when fw/dst is set). */
@@ -1388,8 +1410,8 @@ static int32_t x4pro_nvs_rtc_offset_minutes(BlockBackend *flash)
     int32_t tz_min = 0;
     bool have_tz = false;
     bool dst = false;
-    uint32_t tz_seq = 0, dst_seq = 0;
-    unsigned tz_entry = 0, dst_entry = 0;
+    uint32_t ns_seq = 0, tz_seq = 0, dst_seq = 0;
+    unsigned ns_entry = 0, tz_entry = 0, dst_entry = 0;
 
     if (!flash || blk_getlength(flash) < NVS_OFFSET + NVS_SIZE) {
         return 0;
@@ -1404,16 +1426,22 @@ static int32_t x4pro_nvs_rtc_offset_minutes(BlockBackend *flash)
      * fw index first so the following scan is independent of page order. */
     for (unsigned p = 0; p < NVS_SIZE / NVS_PAGE; p++) {
         uint8_t *page = nvs + p * NVS_PAGE;
-        uint32_t state = ldl_le_p(page);
-        if ((state != 0xfffffffe && state != 0xfffffffc) || page[8] != 0xfe) {
+        uint32_t seq = ldl_le_p(page + 4);
+        if (!x4pro_nvs_page_valid(page)) {
             continue;
         }
         for (unsigned i = 0; i < NVS_ENTRIES;) {
             unsigned bitmap = (page[32 + i / 4] >> ((i % 4) * 2)) & 3;
             uint8_t *entry = page + 64 + i * 32;
-            if (bitmap == 2 && entry[0] == 0 && entry[24] != 0 &&
-                !strncmp((char *)entry + 8, "fw", 16)) {
+            if (bitmap == 2 && entry[0] == 0 && entry[1] == 0x01 &&
+                entry[24] != 0 && entry[24] != 0xff &&
+                x4pro_nvs_entry_valid(entry) &&
+                !strncmp((char *)entry + 8, "fw", 16) &&
+                (fw_index < 0 || seq > ns_seq ||
+                 (seq == ns_seq && i >= ns_entry))) {
                 fw_index = entry[24];
+                ns_seq = seq;
+                ns_entry = i;
             }
             i += bitmap == 2 && entry[2] ? entry[2] : 1;
         }
@@ -1425,17 +1453,17 @@ static int32_t x4pro_nvs_rtc_offset_minutes(BlockBackend *flash)
 
     for (unsigned p = 0; p < NVS_SIZE / NVS_PAGE; p++) {
         uint8_t *page = nvs + p * NVS_PAGE;
-        uint32_t state = ldl_le_p(page);
         uint32_t seq = ldl_le_p(page + 4);
-        if ((state != 0xfffffffe && state != 0xfffffffc) || page[8] != 0xfe) {
+        if (!x4pro_nvs_page_valid(page)) {
             continue;
         }
         for (unsigned i = 0; i < NVS_ENTRIES;) {
             unsigned bitmap = (page[32 + i / 4] >> ((i % 4) * 2)) & 3;
             uint8_t *entry = page + 64 + i * 32;
-            if (bitmap == 2 && entry[0] == fw_index) {
+            if (bitmap == 2 && entry[0] == fw_index &&
+                x4pro_nvs_entry_valid(entry)) {
                 const char *key = (char *)entry + 8;
-                if (!strcmp(key, "tz_min") &&
+                if (!strncmp(key, "tz_min", 16) &&
                     (entry[1] == 0x01 || entry[1] == 0x02 ||
                      entry[1] == 0x04 || entry[1] == 0x08 ||
                      entry[1] == 0x11 || entry[1] == 0x12 ||
@@ -1467,7 +1495,7 @@ static int32_t x4pro_nvs_rtc_offset_minutes(BlockBackend *flash)
                     have_tz = true;
                     tz_seq = seq;
                     tz_entry = i;
-                } else if (!strcmp(key, "dst") &&
+                } else if (!strncmp(key, "dst", 16) &&
                            (entry[1] == 0x01 || entry[1] == 0x11) &&
                            (dst_seq < seq || (dst_seq == seq && i >= dst_entry))) {
                     dst = entry[24] != 0;
@@ -1484,7 +1512,7 @@ static int32_t x4pro_nvs_rtc_offset_minutes(BlockBackend *flash)
     if (!have_tz) {
         return 0;
     }
-    return tz_min + (dst ? 60 : 0);
+    return CLAMP(tz_min + (dst ? 60 : 0), -14 * 60, 14 * 60);
 }
 
 /* The keys hold Power after a cold power-on, or after a wake by the Power pad. */

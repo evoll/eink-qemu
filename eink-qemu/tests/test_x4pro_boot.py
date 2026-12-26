@@ -85,6 +85,9 @@ class StockBootHarness(unittest.TestCase):
                       int(nvs_tz_min).to_bytes(4, 'little', signed=True))
             if nvs_dst is not None:
                 put_entry(2, 1, b'dst', 0x01, bytes([int(nvs_dst)]))
+        prepare_flash = getattr(self, "prepare_flash", None)
+        if prepare_flash is not None:
+            prepare_flash(data)
         flash.write_bytes(data)
         self.err = tempfile.TemporaryFile()
         self.addCleanup(self.err.close)
@@ -203,6 +206,33 @@ class StockBootPeripherals(StockBootHarness):
     def test_bm8563_defaults_to_utc_without_licorice_nvs(self):
         self.assertEqual(self.qmp('qom-get', path='/machine/bm8563',
                                   property='utc-offset-minutes'), 0)
+
+    def rtc_i2c(self, data, count=0):
+        base = 0x60013000
+        self.write(base + 0x18, 3 << 12)
+        self.write(base + 0x18, 0)
+        self.write(base + 0x24, 0xffffffff)
+        for byte in [0xa2, *data]:
+            self.write(base + 0x1c, byte)
+        cmds = [6 << 11, (1 << 11) | (1 << 8) | (len(data) + 1)]
+        if count:
+            self.write(base + 0x1c, 0xa3)
+            cmds += [6 << 11, (1 << 11) | (1 << 8) | 1,
+                     (3 << 11) | (1 << 10) | count]
+        cmds += [2 << 11]
+        for index, cmd in enumerate(cmds):
+            self.write(base + 0x58 + index * 4, cmd)
+        self.write(base + 4, 1 << 5)
+        self.assertEqual(self.read(base + 0x20) & ((1 << 10) | (1 << 7)), 1 << 7)
+        return bytes(self.read(base + 0x1c) for _ in range(count))
+
+    def test_rtc_write_survives_repeated_start(self):
+        # Program a valid date/time, then issue a repeated START without a
+        # STOP. The old model relatched the previous clock before committing.
+        self.rtc_i2c([2, 0x10, 0x25, 0x14, 0x17, 0x04, 0x10, 0x24], 1)
+        result = self.rtc_i2c([2], 7)
+        self.assertEqual(result[1:], bytes([0x25, 0x14, 0x17, 0x04, 0x10, 0x24]))
+        self.assertIn(result[0], (0x10, 0x11))
 
     def test_s3_reports_bbpll_calibration_complete(self):
         self.assertEqual(self.read(0x6000E040), 1 << 24)
@@ -588,6 +618,25 @@ class LicoriceClockBoot(StockBootHarness):
     def test_bm8563_uses_timezone_and_dst_from_nvs(self):
         self.assertEqual(self.qmp('qom-get', path='/machine/bm8563',
                                   property='utc-offset-minutes'), -240)
+
+
+class CorruptLicoriceClockBoot(LicoriceClockBoot):
+    def prepare_flash(self, data):
+        # Change a valid tz_min payload without updating its CRC.
+        data[0x9000 + 64 + 32 + 24] ^= 0x10
+
+    def test_bm8563_uses_timezone_and_dst_from_nvs(self):
+        self.assertEqual(self.qmp('qom-get', path='/machine/bm8563',
+                                  property='utc-offset-minutes'), 0)
+
+
+class CorruptLicoricePageBoot(LicoriceClockBoot):
+    def prepare_flash(self, data):
+        data[0x9000 + 28] ^= 1  # corrupted page header CRC
+
+    def test_bm8563_uses_timezone_and_dst_from_nvs(self):
+        self.assertEqual(self.qmp('qom-get', path='/machine/bm8563',
+                                  property='utc-offset-minutes'), 0)
 
 
 class LegacyPanelPeripherals(StockBootHarness):

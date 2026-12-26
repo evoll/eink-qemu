@@ -105,6 +105,41 @@ export async function readStockXota(file, expectedName) {
     return body;
 }
 
+// The local fallback is a complete verified resource, not a live HTTP
+// origin. Honor single byte ranges so guest download retries can resume.
+export function localDownloadResponse(body, request, headers = new Headers()) {
+    const total = body.byteLength;
+    const h = new Headers(headers);
+    // The local bytes are decoded; these upstream fields no longer describe
+    // them. A validator cannot be reused for a decoded representation.
+    for (const name of ['content-encoding', 'content-range', 'etag', 'last-modified']) h.delete(name);
+    h.set('accept-ranges', 'bytes');
+    h.set('content-length', String(total));
+    const range = request.method === 'GET' && !request.headers.has('if-range') ?
+        request.headers.get('range') : null;
+    const match = range && /^bytes=(\d*)-(\d*)$/i.exec(range);
+    // Unsupported range syntax can be ignored (HTTP permits a full 200).
+    if (!match || (!match[1] && !match[2])) return new Response(body, {headers: h});
+    let start, end;
+    if (match[1]) {
+        start = Number(match[1]);
+        end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+    } else {
+        const suffix = Number(match[2]);
+        start = Math.max(0, total - suffix);
+        end = total - 1;
+    }
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+        start < 0 || start >= total || end < start) {
+        h.set('content-range', 'bytes */' + total);
+        h.set('content-length', '0');
+        return new Response(null, {status: 416, headers: h});
+    }
+    h.set('content-range', `bytes ${start}-${end}/${total}`);
+    h.set('content-length', String(end - start + 1));
+    return new Response(body.slice(start, end + 1), {status: 206, headers: h});
+}
+
 function showStockDownload(url, name, onFile) {
     if (typeof document === 'undefined') return;
     let panel = document.getElementById('stock-download-panel');
@@ -173,7 +208,8 @@ export function replyDatagram(service, request, now = Date.now()) {
         reply.set(gateway, 20);
         reply.set([99, 130, 83, 99, 53, 1, type === 1 ? 2 : 5,
             54, 4, ...gateway, 1, 4, 255, 255, 255, 0,
-            3, 4, ...gateway, 6, 4, ...gateway, 51, 4, 0, 1, 81, 128, 255], 236);
+            3, 4, ...gateway, 6, 4, ...gateway, 42, 4, ...gateway,
+            51, 4, 0, 1, 81, 128, 255], 236);
         return reply;
     }
     if (service === 1) {
@@ -196,8 +232,12 @@ export function replyDatagram(service, request, now = Date.now()) {
     }
     if (service === 2) {
         if (request.length < 48 || (request[0] & 7) !== 3) return null;
+        const version = (request[0] >> 3) & 7;
+        if (version < 3 || version > 4) return null;
         const reply = new Uint8Array(48);
-        reply.set([0x24, 1, 6, 0xec]);
+        // Echo the client's NTP version; some embedded SNTP clients reject
+        // a different version. The browser clock is the local time source.
+        reply.set([(version << 3) | 4, 1, 6, 0xec]);
         reply.set([76, 79, 67, 76], 12); // LOCL: browser clock, not an upstream NTP server.
         reply.set(request.subarray(40, 48), 24);
         const v = new DataView(reply.buffer);
@@ -543,7 +583,7 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
         }
         return lastResponse;
     }
-    async function readFallback(entry, options) {
+    async function readFallback(entry, options, request) {
         if (!entry || typeof entry.file !== 'string' ||
             !/^[A-Za-z0-9_.-]+$/.test(entry.file) || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
             throw new Error('Invalid pinned Wi-Fi fallback');
@@ -559,8 +599,7 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
         const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', body))]
             .map(byte => byte.toString(16).padStart(2, '0')).join('');
         if (digest !== entry.sha256) throw new Error('Pinned Wi-Fi fallback checksum mismatch');
-        return new Response(body, {status: response.status, statusText: response.statusText,
-            headers: response.headers});
+        return localDownloadResponse(body, request, response.headers);
     }
     async function serve(id, session, end) {
         let sentHeaders = false;
@@ -590,9 +629,9 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
             const stockName = request.method === 'GET' ? stockXotaName(target) : null;
             const stockBridgeUrl = stockName ? stockBridgeTarget(target, stockBridge) : null;
             if (stockName && stockFile?.url === target.href) {
-                response = new Response(stockFile.body, {headers: {
-                    'content-type': 'application/octet-stream', 'content-length': String(stockFile.body.byteLength)
-                }});
+                response = localDownloadResponse(stockFile.body, request, {
+                    'content-type': 'application/octet-stream'
+                });
                 manualUsed = true;
             } else try {
                 const sensitive = hasDeviceHeaders || [...headers.keys()].some(name => !['accept', 'range'].includes(name));
@@ -626,19 +665,19 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
                         log('Browser Wi-Fi: select the downloaded XOTA file, then retry Update');
                     }
                     if (!fallback) throw error;
-                    response = await readFallback(fallback, {signal: session.abort.signal});
+                    response = await readFallback(fallback, {signal: session.abort.signal}, request);
                     fallbackUsed = true;
                 }
             }
             if (fallback && [502, 503, 504].includes(response.status)) {
                 await response.body?.cancel().catch(() => {});
-                response = await readFallback(fallback, {signal: session.abort.signal});
+                response = await readFallback(fallback, {signal: session.abort.signal}, request);
                 fallbackUsed = true;
             }
             log(`Browser Wi-Fi: ${request.method} ${request.url.hostname}${request.url.pathname} → ${response.status}${route ? ' (static asset)' : manualUsed ? ' (user-selected XOTA)' : bridgeUsed ? ' (project bridge)' : fallbackUsed ? ' (verified CORS fallback)' : ''}`);
             const statusText = response.statusText.replace(/[\r\n]/g, '');
             let head = `HTTP/1.1 ${response.status} ${statusText}\r\nConnection: close\r\n`;
-            for (const name of ['content-type', 'content-range']) {
+            for (const name of ['content-type', 'content-range', 'accept-ranges']) {
                 const value = response.headers.get(name);
                 if (value) head += `${name}: ${value.replace(/[\r\n]/g, '')}\r\n`;
             }
@@ -649,12 +688,17 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
             // Fetch may decode a response while hiding Content-Encoding from
             // cross-origin callers. For bounded downloads, measure the decoded
             // body before sending a length to firmware that needs it for OTA.
-            // Large or unknown responses remain streaming and use chunk framing.
+            // For an explicitly binary download, also measure an unknown
+            // size up to the same limit. Other unknown responses (e.g. live
+            // streams) continue streaming without waiting for EOF.
             let length = (request.method === 'HEAD' || route || fallbackUsed || manualUsed || bridgeUsed) && !response.headers.has('content-encoding') ?
                 declaredLength : null;
             let reader = !noBody ? response.body?.getReader() : null;
             let prefix = [];
-            if (reader && length === null && declaredLength !== null && declaredLength <= maxBufferedDownload) {
+            const binaryDownload = /^(application\/(octet-stream|zip|x-[\w.+-]+)|binary\/octet-stream)(?:\s*;|$)/i
+                .test(response.headers.get('content-type') ?? '');
+            if (reader && length === null &&
+                (declaredLength !== null ? declaredLength <= maxBufferedDownload : binaryDownload)) {
                 let buffered = 0;
                 try {
                     while (true) {
