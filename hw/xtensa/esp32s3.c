@@ -30,6 +30,7 @@
 
 #include "hw/misc/esp32s3_rtc_cntl.h"
 #include "hw/misc/esp32s3_usb_otg.h"
+#include "hw/misc/esp32s3_ledc.h"
 #include "hw/xtensa/esp32s3_intc.h"
 
 #include "hw/sd/dwc_sdmmc.h"
@@ -255,6 +256,10 @@ static void esp32s3_soc_reset(DeviceState *dev)
         device_cold_reset(DEVICE(&s->intmatrix));
         if (s->usb_otg) {
             device_cold_reset(DEVICE(s->usb_otg));
+        }
+        Object *ledc = object_resolve_path_component(OBJECT(s), "ledc");
+        if (ledc) {
+            device_cold_reset(DEVICE(ledc));
         }
         for (int i = 0; i < ESP32S3_UART_COUNT; ++i) {
             device_cold_reset(DEVICE(&s->uart[i]));
@@ -823,6 +828,19 @@ static void esp32s3_machine_init(MachineState *machine)
             sysbus_mmio_get_region(sbd, 2), 1);
         sysbus_connect_irq(sbd, 0,
                            qdev_get_gpio_in(intmatrix_dev, ETS_USB_INTR_SOURCE));
+    }
+
+    /* LEDC hardware fade must reach DUTY_R before the completion IRQ.
+     * An instantaneous or absent fade breaks ESP-IDF's fade ISR. */
+    {
+        DeviceState *ledc = qdev_new(TYPE_ESP32S3_LEDC);
+        object_property_add_child(OBJECT(ss), "ledc", OBJECT(ledc));
+        SysBusDevice *sbd = SYS_BUS_DEVICE(ledc);
+        sysbus_realize_and_unref(sbd, &error_fatal);
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_LEDC_BASE,
+                                            sysbus_mmio_get_region(sbd, 0), 0);
+        sysbus_connect_irq(sbd, 0,
+                           qdev_get_gpio_in(intmatrix_dev, ETS_LEDC_INTR_SOURCE));
     }
 
     /* SPI1 controller (SPI Flash) */
