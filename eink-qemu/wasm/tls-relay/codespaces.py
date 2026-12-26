@@ -30,7 +30,7 @@ def main():
     if args.url:
         domain = os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "app.github.dev")
         endpoint = f"wss://{name}-8765.{domain}/"
-        base = os.environ.get("EINKXT_EMULATOR_URL", "https://evoll.github.io/").split("#")[0]
+        base = os.environ.get("EINKXT_EMULATOR_URL", "https://evoll.github.io/EInkXT-Emu/").split("#")[0]
         if urlsplit(base).scheme != "https":
             raise SystemExit("EINKXT_EMULATOR_URL must use HTTPS.")
         print(base + "#" + urlencode({"tlsRelay": endpoint, "relayToken": token}))

@@ -27,6 +27,8 @@ class CodespacesTests(unittest.TestCase):
             self.assertEqual(token.stat().st_mode & 0o777, 0o600)
             self.assertEqual(params["relayToken"], [token.read_text()])
             self.assertGreaterEqual(len(token.read_text()), 32)
+            del env["EINKXT_EMULATOR_URL"]
+            self.assertEqual(urlsplit(url()).path, "/EInkXT-Emu/")
 
 
 if __name__ == "__main__":

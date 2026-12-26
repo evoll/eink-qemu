@@ -7,7 +7,7 @@ import tls from 'node:tls';
 import http from 'node:http';
 import https from 'node:https';
 import {createHash} from 'node:crypto';
-const {createBrowserNetwork, replyDatagram, parseRequest, resolveCorsRedirect, browserFetchTarget, browserRequestHeaders, stockXotaName, readStockXota, stockBridgeTarget, clientHelloServerName, localDownloadResponse} = await import(
+const {createBrowserNetwork, replyDatagram, parseRequest, resolveCorsRedirect, browserFetchTarget, browserRequestHeaders, stockXotaName, readStockXota, stockBridgeTarget, clientHelloServerName, localDownloadResponse, readStockBridgeImage} = await import(
     new URL('../../build-wasm-deps/browser-net/build/browser-network.mjs', import.meta.url));
 const {loadBrowserAssetIndex} = await import(
     new URL('../../build-wasm-deps/browser-net/build/browser-network.mjs', import.meta.url));
@@ -223,6 +223,31 @@ test('optional asset catalog cannot block boot', async () => {
     })), null);
     assert.deepEqual(await loadBrowserAssetIndex('x', async () => Response.json({urls: {a: 'b'}})),
         {urls: {a: 'b'}});
+});
+test('a pending optional catalog does not delay network initialization', async () => {
+    let finishCatalog, started = false, logMissing;
+    const logged = new Promise(resolve => { logMissing = resolve; });
+    const initializing = createBrowserNetwork({
+        fetchResource: () => new Promise(resolve => { finishCatalog = resolve; }),
+        log: line => { if (line.includes('no bundled static files')) logMissing(); },
+        stackFactory: async () => {
+            started = true;
+            return {_malloc: () => 1, _net_init: () => 0, _net_tick() {}, _free() {}, _net_abort() {}};
+        }
+    });
+    try {
+        // Give the initializer a turn, but do not finish the catalog fetch.
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(started, true);
+        const network = await initializing;
+        assert.equal(network.connected, true);
+        finishCatalog(new Response('', {status: 404}));
+        await logged;
+        network.close();
+    } finally {
+        finishCatalog?.(new Response('', {status: 404}));
+        (await initializing).close();
+    }
 });
 test('SNTP diagnostics report replies without claiming guest synchronization', async () => {
     let callbacks;
@@ -446,19 +471,22 @@ test('DHCP discover from 0.0.0.0 traverses Ethernet/IP/UDP and gets an offer', a
     } finally { network.close(); }
 });
 test('Wi-Fi starts without bundled static files, and downloads go to the browser', async () => {
-    const empty = new URL('./no-such-assets/', assets), lines = [];
-    const network = await createBrowserNetwork({assets: empty, fetchResource: localFetch, log: line => lines.push(line)});
-    network.close();
-    assert.ok(lines.some(line => /no bundled static files/.test(line)));
+    const empty = new URL('./no-such-assets/', assets);
+    let resolveLog;
+    const logged = new Promise(resolve => { resolveLog = resolve; });
+    const network = await createBrowserNetwork({assets: empty, fetchResource: localFetch,
+        log: line => { if (/no bundled static files/.test(line)) resolveLog(); }});
+    try { await logged; } finally { network.close(); }
 });
 test('an HTML answer from a development server for a missing catalog counts as no catalog', async () => {
-    const lines = [];
+    let resolveLog;
+    const logged = new Promise(resolve => { resolveLog = resolve; });
     const html = async url => String(url).endsWith('index.json')
         ? new Response('<!doctype html><title>app</title>', {status: 200, headers: {'content-type': 'text/html'}})
         : localFetch(url);
-    const network = await createBrowserNetwork({assets, fetchResource: html, log: line => lines.push(line)});
-    network.close();
-    assert.ok(lines.some(line => /no bundled static files/.test(line)));
+    const network = await createBrowserNetwork({assets, fetchResource: html,
+        log: line => { if (/no bundled static files/.test(line)) resolveLog(); }});
+    try { await logged; } finally { network.close(); }
 });
 test('a blocked download returns HTTP failure rather than an empty successful file', {timeout: 20000}, async () => {
     const response = await requestFont(true, base + 'Alef_12.cpfont', {}, async (url, options) => {
@@ -663,10 +691,32 @@ test('stock bridge is restricted to official XOTA resources', () => {
     assert.equal(stockBridgeTarget(source.replace('ota_type_1', 'other'), bridge), null);
 });
 
+test('stock bridge rejects partial, oversized, truncated and non-XOTA responses', async () => {
+    const image = new Uint8Array(32);
+    image.set([88, 79, 84, 65]);
+    assert.deepEqual(new Uint8Array(await readStockBridgeImage(new Response(image))), image);
+    await assert.rejects(readStockBridgeImage(new Response(image, {status: 206})), /returned 206/);
+    await assert.rejects(readStockBridgeImage(new Response(image, {
+        headers: {'content-length': '33554433'}
+    })), /exceeds/);
+    await assert.rejects(readStockBridgeImage(new Response(image, {
+        headers: {'content-length': '33'}
+    })), /Incomplete/);
+    await assert.rejects(readStockBridgeImage(new Response(new Uint8Array(32))), /not return an XOTA/);
+    let cancelled = false;
+    const stream = new ReadableStream({
+        pull(controller) { controller.enqueue(new Uint8Array(17 * 1024 * 1024)); },
+        cancel() { cancelled = true; }
+    });
+    await assert.rejects(readStockBridgeImage(new Response(stream)), /exceeds/);
+    assert.equal(cancelled, true);
+});
+
 test('blocked stock CDN is downloaded automatically through the project bridge', {timeout: 10000}, async () => {
     const source = 'https://overseas-cdn-file.xteink.com/firmware/encrypted/ESP32S3_X4_CLA_Licorice/id/ota_type_1/update.xota';
     let callbacks, finish, parts = [], direct = 0, proxied = 0, prompts = 0;
-    const image = new Uint8Array([88, 79, 84, 65, 1, 2, 3]);
+    const image = Uint8Array.from({length: 32}, (_, i) => i);
+    image.set([88, 79, 84, 65]);
     const network = await createBrowserNetwork({
         log() {}, stockBridge: 'https://crs-proxy.awg-home.ru',
         onStockDownload() { prompts++; },
@@ -687,18 +737,31 @@ test('blocked stock CDN is downloaded automatically through the project bridge',
                 _net_end() { finish(); }};
         }
     });
-    try {
+    async function request(id, range = null) {
+        parts = [];
         const done = new Promise(resolve => { finish = resolve; });
-        callbacks.onOpen(1, true);
-        callbacks.onData(1, new TextEncoder().encode(
-            'GET /firmware/encrypted/ESP32S3_X4_CLA_Licorice/id/ota_type_1/update.xota HTTP/1.1\r\nHost: overseas-cdn-file.xteink.com\r\n\r\n'));
+        callbacks.onOpen(id, true);
+        callbacks.onData(id, new TextEncoder().encode(
+            'GET /firmware/encrypted/ESP32S3_X4_CLA_Licorice/id/ota_type_1/update.xota HTTP/1.1\r\nHost: overseas-cdn-file.xteink.com\r\n' +
+            (range ? 'Range: ' + range + '\r\n' : '') + '\r\n'));
         await done;
+        return Buffer.concat(parts);
+    }
+    try {
+        const response = await request(1);
         assert.equal(direct, 1);
         assert.equal(proxied, 1);
         assert.equal(prompts, 0);
-        const response = Buffer.concat(parts);
         assert.match(response.toString(), /HTTP\/1.1 200/);
         assert.deepEqual(response.subarray(-image.length), Buffer.from(image));
+        const resumed = await request(2, 'bytes=20-');
+        assert.match(resumed.toString(), /HTTP\/1.1 206/);
+        assert.match(resumed.toString(), /Content-Range: bytes 20-31\/32/i);
+        assert.deepEqual(resumed.subarray(-12), Buffer.from(image.subarray(20)));
+        assert.equal(proxied, 1, 'same verified image should not be downloaded again');
+        const invalid = await request(3, 'bytes=32-');
+        assert.match(invalid.toString(), /HTTP\/1.1 416/);
+        assert.equal(prompts, 0);
     } finally { network.close(); }
 });
 
@@ -773,7 +836,7 @@ test('configured TLS relay forwards encrypted bytes without terminating TLS', as
     let network;
     try {
         network = await createBrowserNetwork({
-            tlsRelay: {url: 'wss://relay.example/ws', token: 'test-token'},
+            tlsRelay: {url: 'wss://relay.example/ws', token: 'test-token'}, relayReadyTimeoutMs: 100,
             log() {}, fetchResource: async () => new Response('', {status: 404}),
             stackFactory: async cb => {
                 callbacks = cb;
@@ -822,5 +885,17 @@ test('configured TLS relay forwards encrypted bytes without terminating TLS', as
         await new Promise(resolve => setImmediate(resolve));
         assert.deepEqual(aborted, [2, 3], 'interrupted relay must reset TCP');
         assert.equal(ended, false);
+        callbacks.onOpen(4, 2);
+        callbacks.onData(4, wire);
+        socket.readyState = 1; socket.onopen();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        assert.deepEqual(aborted, [2, 3, 4], 'unresponsive relay must reset TCP');
+        assert.equal(ended, false);
+        assert.equal(socket.readyState, 3);
+        callbacks.onOpen(5, 2);
+        callbacks.onData(5, wire.subarray(0, 7));
+        await new Promise(resolve => setTimeout(resolve, 150));
+        assert.deepEqual(aborted, [2, 3, 4, 5], 'incomplete ClientHello must time out');
+
     } finally { network?.close(); globalThis.WebSocket = original; }
 });

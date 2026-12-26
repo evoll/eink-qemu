@@ -178,7 +178,8 @@ class NativeNetwork(NativeStation):
         cert, key = root + '/cert.pem', root + '/key.pem'
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
                         '-keyout', key, '-out', cert, '-days', '1',
-                        '-subj', '/CN=localhost'], check=True, capture_output=True)
+                        '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'],
+                       check=True, capture_output=True)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
         body = bytes(range(251)) * 22000
@@ -235,10 +236,12 @@ class NativeNetwork(NativeStation):
             peer = TcpPeer(self, tls_port, 40001)
             peer.connect()
             incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
-            client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            client_context.check_hostname = False
-            client_context.verify_mode = ssl.CERT_NONE  # local test certificate only
-            tls = client_context.wrap_bio(incoming, outgoing, server_side=False)
+            # Exercise strict, end-to-end TLS: trust only the fixture origin
+            # certificate and require its hostname. The emulated Wi-Fi/NAT
+            # must carry the original TLS stream, not substitute a certificate.
+            client_context = ssl.create_default_context(cafile=cert)
+            tls = client_context.wrap_bio(incoming, outgoing, server_side=False,
+                                          server_hostname="localhost")
 
             def exchange(operation):
                 while True:

@@ -7,6 +7,7 @@ const gateway = [10, 0, 2, 2];
 const retryDelays = [250, 750];
 const maxBufferedDownload = 16 * 1024 * 1024;
 const maxRequestBody = 1024 * 1024;
+const maxXotaDownload = 32 * 1024 * 1024;
 const corsRedirects = {
     'pluginhub.crosspointreader.com': {
         '/manifest.json': 'https://raw.githubusercontent.com/crosspoint-reader/crosspoint-plugin-hub/stable/manifest.json',
@@ -96,13 +97,50 @@ export function stockBridgeTarget(input, bridgeBase) {
 }
 
 export async function readStockXota(file, expectedName) {
-    if (!file || file.name !== expectedName || file.size < 20 || file.size > 32 * 1024 * 1024) {
+    if (!file || file.name !== expectedName || file.size < 20 || file.size > maxXotaDownload) {
         throw new Error('Select the matching .xota file (maximum 32 MiB).');
     }
     const body = await file.arrayBuffer();
     const magic = new Uint8Array(body, 0, 4);
     if (String.fromCharCode(...magic) !== 'XOTA') throw new Error('The selected file is not an XOTA image.');
     return body;
+}
+
+// The CDN bridge returns whole encrypted XOTA files, not a byte-range API.
+// Read a bounded whole response once; the firmware still authenticates and
+// installs the original image, and local ranges are slices of those bytes.
+export async function readStockBridgeImage(response) {
+    if (response.status !== 200 || !response.body) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error(`Stock CDN bridge returned ${response.status}`);
+    }
+    const reader = response.body.getReader();
+    const parts = [];
+    let size = 0;
+    try {
+        const declared = response.headers.get('content-length');
+        if (declared !== null && /^\d+$/.test(declared) && Number(declared) > maxXotaDownload) {
+            throw new Error('Stock CDN bridge image exceeds 32 MiB');
+        }
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > maxXotaDownload) throw new Error('Stock CDN bridge image exceeds 32 MiB');
+            parts.push(value);
+        }
+        if (size < 20 || (declared !== null && /^\d+$/.test(declared) &&
+            !response.headers.has('content-encoding') && Number(declared) !== size)) {
+            throw new Error('Incomplete stock CDN bridge image');
+        }
+        const body = new Uint8Array(size);
+        let offset = 0;
+        for (const part of parts) { body.set(part, offset); offset += part.byteLength; }
+        if (String.fromCharCode(...body.subarray(0, 4)) !== 'XOTA') {
+            throw new Error('Stock CDN bridge did not return an XOTA image');
+        }
+        return body.buffer;
+    } finally { await reader.cancel().catch(() => {}); }
 }
 
 // The local fallback is a complete verified resource, not a live HTTP
@@ -374,26 +412,32 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
     fetchResource = fetch, log = console.info, stackFactory = createStack,
     securePage = globalThis.location?.protocol === 'https:', onStockDownload = showStockDownload,
     stockBridge = globalThis.location?.origin === 'https://evoll.github.io' ? 'https://crs-proxy.awg-home.ru' : null,
-    tlsRelay = configuredRelay()} = {}) {
+    tlsRelay = configuredRelay(), relayReadyTimeoutMs = 30000} = {}) {
     const sessions = new Map(), frames = [];
-    let bytes = 0, closed = false, stack, timer, stockFile = null, lastClockReply = null;
+    let bytes = 0, closed = false, stack, timer, stockFile = null, bridgeFile = null, lastClockReply = null;
     const assetBase = new URL(assets);
     // Static mirrors are optional: a package may bundle files (CrossPoint
     // Reader's font catalog, prepare-wifi-assets.py) that the guest's
     // requests for their upstream URLs are answered from. Without them every
     // download goes to the browser's fetch.
-    const index = await loadBrowserAssetIndex(new URL('index.json', assetBase), fetchResource);
+    // Catalog retrieval is independent of DHCP, DNS, NTP and guest boot.
+    // Wait for it only when serving a request that may need a static mirror.
     let routes = {}, fallbacks = {};
-    if (index) {
-        routes = index.urls;
-        fallbacks = index.fallbacks ?? {};
-    } else {
-        log('Browser Wi-Fi: no bundled static files; downloads go through the browser');
-    }
+    const catalogReady = loadBrowserAssetIndex(new URL('index.json', assetBase), fetchResource)
+        .then(index => {
+            if (closed) return;
+            if (index) {
+                routes = index.urls;
+                fallbacks = index.fallbacks ?? {};
+            } else {
+                log('Browser Wi-Fi: no bundled static files; downloads go through the browser');
+            }
+        });
     function shutdownSession(id) {
         const session = sessions.get(id);
         if (!session) return;
         sessions.delete(id);
+        clearTimeout(session.relayTimer);
         if (session.socket) {
             session.socket.onopen = session.socket.onmessage = session.socket.onerror = session.socket.onclose = null;
             session.socket.close();
@@ -453,6 +497,7 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
     });
     const scratch = stack._malloc(4096);
     if (!scratch || stack._net_init(tlsRelay ? 1 : 0) !== 0) throw new Error('Could not initialize browser Wi-Fi');
+    if (tlsRelay) log('Browser Wi-Fi: end-to-end TLS relay configured (connects on demand)');
     function pump() {
         if (closed) return;
         stack._net_tick();
@@ -486,10 +531,15 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
     function failRelay(id, session, message) {
         if (sessions.get(id) !== session || session.relayFailed) return;
         session.relayFailed = true;
+        clearTimeout(session.relayTimer);
         log('Browser Wi-Fi TLS relay: ' + message);
         queueMicrotask(() => { if (sessions.get(id) === session) stack._net_abort(id); });
     }
     function relayData(id, session, data) {
+        if (session.relayFailed) return;
+        if (!session.relayReady && session.relayTimer === undefined) {
+            session.relayTimer = setTimeout(() => failRelay(id, session, 'relay handshake timed out'), relayReadyTimeoutMs);
+        }
         try {
             if (session.socket) {
                 if (session.socket.readyState === 1 && session.relayReady) {
@@ -517,12 +567,14 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
             socket.onopen = () => socket.send(JSON.stringify({host, token: tlsRelay.token, flow: 1}));
             let incoming = Promise.resolve(), queued = 0;
             socket.onmessage = event => {
+                if (session.relayFailed || sessions.get(id) !== session) return;
                 if (typeof event.data === 'string') {
                     try {
                         const response = JSON.parse(event.data);
                         if (session.relayReady || response.ready !== true) throw new Error('connection rejected');
                         session.relayFlow = response.flow === 1;
                         session.relayReady = true;
+                        clearTimeout(session.relayTimer);
                         for (const part of session.relayParts) socket.send(part);
                         session.relayParts = []; session.relayBytes = 0;
                         log('Browser Wi-Fi: end-to-end TLS via configured relay for ' + host);
@@ -617,6 +669,8 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
         try {
             if (end < 0 || !session.request) throw new Error('Invalid or oversized HTTP request');
             const request = session.request;
+            await catalogReady;
+            if (sessions.get(id) !== session || closed) return;
             // Static mirrors also cover firmware that downgrades redirects to HTTP.
             const key = new URL(request.url); key.protocol = 'https:';
             const route = Object.hasOwn(routes, key.href) ? routes[key.href] : null;
@@ -644,6 +698,11 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
                     'content-type': 'application/octet-stream'
                 });
                 manualUsed = true;
+            } else if (stockBridgeUrl && bridgeFile?.url === target.href) {
+                response = localDownloadResponse(bridgeFile.body, request, {
+                    'content-type': 'application/octet-stream'
+                });
+                bridgeUsed = true;
             } else try {
                 const sensitive = hasDeviceHeaders || [...headers.keys()].some(name => !['accept', 'range'].includes(name));
                 const hasBody = !['GET', 'HEAD'].includes(request.method);
@@ -658,10 +717,12 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
                     try {
                         response = await fetchWithRetry(bridge, {method: 'GET', headers: new Headers(),
                             signal: session.abort.signal, credentials: 'omit', redirect: 'error'}, request.url);
-                        if (!response.ok) {
-                            await response.body?.cancel().catch(() => {});
-                            throw new Error(`Stock CDN bridge returned ${response.status}`);
-                        }
+                        const image = await readStockBridgeImage(response);
+                        if (session.abort.signal.aborted) throw session.abort.signal.reason;
+                        bridgeFile = {url: target.href, body: image};
+                        response = localDownloadResponse(image, request, {
+                            'content-type': 'application/octet-stream'
+                        });
                         bridgeUsed = true;
                         log(`Browser Wi-Fi: official XOTA via project bridge: ${target.hostname}`);
                     } catch (bridgeError) {
@@ -781,13 +842,14 @@ export async function createBrowserNetwork({assets = new URL('./wifi-assets/', i
         take() { const frame = frames.shift(); if (frame) bytes -= frame.length; return frame; },
         reset() {
             lastClockReply = null;
+            bridgeFile = null;
             for (const id of [...sessions.keys()]) stack._net_abort(id);
             frames.length = 0; bytes = 0;
         },
         close() {
             if (closed) return;
             closed = true;
-            stockFile = null;
+            stockFile = null; bridgeFile = null;
             if (typeof document !== 'undefined') document.getElementById('stock-download-panel')?.remove();
             clearInterval(timer);
             for (const id of [...sessions.keys()]) stack._net_abort(id);
